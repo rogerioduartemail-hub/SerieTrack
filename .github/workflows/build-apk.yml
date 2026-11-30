@@ -1,0 +1,99 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.SERIETRACK_KEYSTORE_BASE64 }}
+    steps:
+      - name: Obter código
+        uses: actions/checkout@v4
+
+      - name: Instalar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ler versão da app
+        id: version
+        run: |
+          name=$(sed -n "s/^[[:space:]]*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Preparar keystore de release
+        id: keystore
+        env:
+          STORE_PASSWORD: ${{ secrets.SERIETRACK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SERIETRACK_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            jks="$RUNNER_TEMP/serietrack-release.jks"
+            # Remove espaços e quebras de linha (comuns ao colar o texto no GitHub).
+            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > "$jks" 2>/dev/null; then
+              echo "::error::O secret SERIETRACK_KEYSTORE_BASE64 não é Base64 válido. Volte a gerá-lo a partir do ficheiro .jks."
+              exit 1
+            fi
+            if ! keytool -list -keystore "$jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::Não foi possível abrir a keystore: verifique SERIETRACK_KEYSTORE_PASSWORD e SERIETRACK_KEY_ALIAS, ou se SERIETRACK_KEYSTORE_BASE64 corresponde ao ficheiro .jks."
+              exit 1
+            fi
+            echo "SERIETRACK_KEYSTORE_FILE=$jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Secrets de assinatura não configurados: é gerado um APK de debug (instalável, mas sem assinatura fixa)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compilar APK de release assinado
+        if: steps.keystore.outputs.signed == 'true'
+        env:
+          SERIETRACK_KEYSTORE_PASSWORD: ${{ secrets.SERIETRACK_KEYSTORE_PASSWORD }}
+          SERIETRACK_KEY_ALIAS: ${{ secrets.SERIETRACK_KEY_ALIAS }}
+          SERIETRACK_KEY_PASSWORD: ${{ secrets.SERIETRACK_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/SerieTrack-${{ steps.version.outputs.name }}.apk"
+
+      - name: Compilar APK de debug
+        if: steps.keystore.outputs.signed != 'true'
+        run: |
+          ./gradlew --no-daemon assembleDebug
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/SerieTrack-${{ steps.version.outputs.name }}-debug.apk"
+
+      - name: Remover keystore temporária
+        if: always()
+        run: rm -f "$RUNNER_TEMP/serietrack-release.jks"
+
+      - name: Disponibilizar APK para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: SerieTrack-${{ steps.version.outputs.name }}-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publicar release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk

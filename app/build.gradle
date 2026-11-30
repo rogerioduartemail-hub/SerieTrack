@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Assinatura de release: os dados vêm de keystore.properties (uso local, ficheiro
+// ignorado pelo Git) ou de variáveis de ambiente (GitHub Actions). A keystore fica
+// sempre fora do repositório. Sem estes dados, o APK de release sai sem assinatura.
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def signingValue = { String prop, String env ->
+    keystoreProps.getProperty(prop) ?: System.getenv(env)
+}
+def releaseStoreFile = signingValue('storeFile', 'SERIETRACK_KEYSTORE_FILE')
+def hasReleaseSigning = releaseStoreFile != null && !releaseStoreFile.trim().isEmpty()
+
+android {
+    namespace 'pt.rogerio.serietrack'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'pt.rogerio.serietrack'
+        minSdk 24
+        targetSdk 34
+        versionCode 3
+        versionName '2.0.1'
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword signingValue('storePassword', 'SERIETRACK_KEYSTORE_PASSWORD')
+                keyAlias signingValue('keyAlias', 'SERIETRACK_KEY_ALIAS')
+                keyPassword signingValue('keyPassword', 'SERIETRACK_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+// Sem dependências externas: a app usa apenas a API nativa do Android.

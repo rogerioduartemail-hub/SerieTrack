@@ -1,0 +1,24 @@
+# Gradle / Android Studio
+.gradle/
+build/
+app/build/
+captures/
+.idea/
+*.iml
+.externalNativeBuild/
+.cxx/
+
+# Ficheiros pessoais e sensíveis (nunca enviar)
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# Ficheiros gerados
+*.apk
+*.aab
+*.ap_
+*.dex
+*.log
+.DS_Store
+Thumbs.db
