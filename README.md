@@ -71,6 +71,14 @@ O workflow `.github/workflows/build-apk.yml` compila o APK a cada *push*, *pull 
 - **Sem secrets:** gera `SerieTrack-<versão>-debug.apk` (instalável, mas com chave temporária, pelo que não atualiza uma instalação de release).
 - **Tags `v*`** (ex.: `v2.0.1`): o APK assinado é também publicado em *Releases*.
 
+## Regras de trabalho
+
+- Cada alteração segue *branch* → *pull request* → *merge* e é registada também na página do projeto no Notion.
+- Nova versão: aumentar `versionCode` e `versionName` em `app/build.gradle` e criar a tag `v*`, que publica o APK assinado em *Releases*.
+- O APK oficial é apenas o de *Releases*. Não distribuir APK compilados fora do GitHub: têm outra chave e impedem a atualização por cima.
+- Palavras-passe e chaves nunca são pedidas, aceites nem guardadas no repositório; a chave de release fica apenas nos *secrets* do GitHub e na cópia de segurança do Rogério.
+- Os commits usam o endereço anónimo do GitHub, nunca endereços de email pessoais.
+
 ## Origem do código
 
 Código-fonte original da versão 2.0.1 (com comentários), escrito com o Claude. Substitui, a 08/11/2026, a versão reconstruída a partir do APK em 19/10/2026. O funcionamento da app é idêntico.
