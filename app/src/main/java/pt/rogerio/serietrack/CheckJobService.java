@@ -56,7 +56,8 @@ public class CheckJobService extends JobService {
         if (notify && store.notificationsEnabled) {
             for (Store.Movie m : released) Notifier.notifyMovie(ctx, m);
         }
-        store.saveQuiet();
+        // grava já, nesta thread de fundo: o Android pode terminar o processo logo a seguir
+        store.flush();
         return errors;
     }
 }
