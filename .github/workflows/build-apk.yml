@@ -21,16 +21,19 @@ jobs:
       KEYSTORE_BASE64: ${{ secrets.SERIETRACK_KEYSTORE_BASE64 }}
     steps:
       - name: Obter código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Configurar Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # cache básica (MIT, sobre actions/cache), sem a componente proprietária da Gradle
+          cache-provider: basic
 
       - name: Ler versão da app
         id: version
@@ -85,7 +88,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/serietrack-release.jks"
 
       - name: Disponibilizar APK para download
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SerieTrack-${{ steps.version.outputs.name }}-${{ github.run_number }}
           path: dist/*.apk
@@ -94,6 +97,6 @@ jobs:
 
       - name: Publicar release (tags v*)
         if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.signed == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*.apk

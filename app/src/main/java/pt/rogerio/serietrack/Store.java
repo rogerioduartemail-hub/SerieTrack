@@ -23,6 +23,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /** Armazenamento local (ficheiro JSON): séries, filmes, listas e sincronização. */
 public final class Store {
@@ -141,6 +146,24 @@ public final class Store {
     /** Chamado após cada alteração feita pelo utilizador (usado para sincronizar). */
     public static Runnable onChange;
 
+    // gravação em segundo plano: a interface nunca espera pelo disco
+    /** Espera antes de gravar, para juntar alterações seguidas numa só gravação. */
+    private static final long WRITE_DELAY_MS = 400;
+    private final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "SerieTrack-gravacao");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+    /** Uma gravação de cada vez, pela ordem em que os dados foram copiados. */
+    private final Object writeLock = new Object();
+    private ScheduledFuture<?> pendingWrite; // protegido pelo lock do Store
+    private boolean dirty;                   // protegido pelo lock do Store
+    private final Runnable writeTask = new Runnable() {
+        @Override public void run() { writeNow(); }
+    };
+
     private Store(Context ctx) {
         file = new File(ctx.getFilesDir(), "serietrack.json");
         load();
@@ -150,10 +173,14 @@ public final class Store {
         };
     }
 
+    /** Devolve os dados, lendo-os do disco na primeira chamada (usar fora da thread principal se isLoaded() for false). */
     public static synchronized Store get(Context ctx) {
         if (instance == null) instance = new Store(ctx.getApplicationContext());
         return instance;
     }
+
+    /** true se os dados já estão em memória (get() devolve logo, sem ler o disco). */
+    public static synchronized boolean isLoaded() { return instance != null; }
 
     // =====================================================================
     // persistência local
@@ -195,26 +222,84 @@ public final class Store {
         }
     }
 
-    /** Guarda localmente e sinaliza alteração (para sincronização). */
+    /** Guarda localmente (em segundo plano) e sinaliza alteração (para sincronização). */
     public synchronized void save() {
         saveQuiet();
         Runnable r = onChange;
         if (r != null) r.run();
     }
 
-    /** Guarda localmente sem sinalizar alteração. */
+    /**
+     * Guarda localmente sem sinalizar alteração. A gravação é feita numa thread própria, pouco
+     * depois da última alteração: várias alterações seguidas dão uma só gravação e quem chama
+     * (normalmente a thread principal) não espera pelo disco.
+     */
     public synchronized void saveQuiet() {
-        try {
-            File tmp = new File(file.getPath() + ".tmp");
-            FileOutputStream out = new FileOutputStream(tmp);
-            out.write(toJson(true).toString().getBytes("UTF-8"));
-            out.getFD().sync();
-            out.close();
-            if (!tmp.renameTo(file)) {
-                file.delete();
-                tmp.renameTo(file);
+        dirty = true;
+        scheduleWrite(WRITE_DELAY_MS);
+    }
+
+    /** Antecipa a gravação pendente, sem esperar por ela (ex.: quando a app deixa de estar visível). */
+    public synchronized void flushAsync() {
+        if (dirty) scheduleWrite(0);
+    }
+
+    /**
+     * Grava já, na thread atual, e só termina com os dados no disco. Usar apenas fora da thread
+     * principal e sem o lock do Store (ex.: no fim da verificação periódica, antes de o Android
+     * poder terminar o processo).
+     */
+    public void flush() {
+        synchronized (this) {
+            dirty = true;
+            if (pendingWrite != null) {
+                pendingWrite.cancel(false);
+                pendingWrite = null;
             }
-        } catch (Exception ignored) {
+        }
+        writeNow();
+    }
+
+    /** Chamado com o lock do Store. */
+    private void scheduleWrite(long delayMs) {
+        if (pendingWrite != null) pendingWrite.cancel(false);
+        pendingWrite = writer.schedule(writeTask, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Copia os dados com o lock do Store (rápido) e escreve o ficheiro já sem ele, para que a
+     * thread principal não fique à espera do disco. Se a cópia falhar, não grava nada (nunca
+     * substitui o ficheiro por um incompleto) e volta a tentar na gravação seguinte.
+     */
+    private void writeNow() {
+        synchronized (writeLock) {
+            JSONObject snapshot = new JSONObject();
+            synchronized (this) {
+                if (!dirty) return;
+                try {
+                    fillJson(snapshot, true);
+                } catch (Exception e) {
+                    return;
+                }
+                dirty = false;
+            }
+            try {
+                byte[] data = snapshot.toString().getBytes("UTF-8");
+                File tmp = new File(file.getPath() + ".tmp");
+                FileOutputStream out = new FileOutputStream(tmp);
+                try {
+                    out.write(data);
+                    out.getFD().sync();
+                } finally {
+                    out.close();
+                }
+                if (!tmp.renameTo(file)) {
+                    file.delete();
+                    tmp.renameTo(file);
+                }
+            } catch (Exception e) {
+                synchronized (this) { dirty = true; }
+            }
         }
     }
 
@@ -222,28 +307,33 @@ public final class Store {
     public synchronized JSONObject toJson(boolean full) {
         JSONObject root = new JSONObject();
         try {
-            root.put("app", "SerieTrack");
-            root.put("version", 2);
-            root.put("updatedAt", System.currentTimeMillis());
-            if (full) {
-                root.put("notifications", notificationsEnabled);
-                root.put("userName", userName);
-            }
-            JSONArray arr = new JSONArray();
-            for (Show s : shows.values()) arr.put(showToJson(s, full));
-            root.put("shows", arr);
-            JSONArray ms = new JSONArray();
-            for (Movie m : movies.values()) ms.put(movieToJson(m));
-            root.put("movies", ms);
-            JSONArray ps = new JSONArray();
-            for (Playlist p : playlists.values()) ps.put(playlistToJson(p));
-            root.put("playlists", ps);
-            JSONObject del = new JSONObject();
-            for (Map.Entry<String, Long> e : deleted.entrySet()) del.put(e.getKey(), e.getValue().longValue());
-            root.put("deleted", del);
+            fillJson(root, full);
         } catch (Exception ignored) {
         }
         return root;
+    }
+
+    /** Preenche root com os dados; lança exceção se algum registo não puder ser convertido. */
+    private synchronized void fillJson(JSONObject root, boolean full) throws Exception {
+        root.put("app", "SerieTrack");
+        root.put("version", 2);
+        root.put("updatedAt", System.currentTimeMillis());
+        if (full) {
+            root.put("notifications", notificationsEnabled);
+            root.put("userName", userName);
+        }
+        JSONArray arr = new JSONArray();
+        for (Show s : shows.values()) arr.put(showToJson(s, full));
+        root.put("shows", arr);
+        JSONArray ms = new JSONArray();
+        for (Movie m : movies.values()) ms.put(movieToJson(m));
+        root.put("movies", ms);
+        JSONArray ps = new JSONArray();
+        for (Playlist p : playlists.values()) ps.put(playlistToJson(p));
+        root.put("playlists", ps);
+        JSONObject del = new JSONObject();
+        for (Map.Entry<String, Long> e : deleted.entrySet()) del.put(e.getKey(), e.getValue().longValue());
+        root.put("deleted", del);
     }
 
     private static JSONObject showToJson(Show s, boolean full) throws Exception {
@@ -616,6 +706,15 @@ public final class Store {
         s.watched.clear();
         touch(s);
         save();
+    }
+
+    /**
+     * Junta os episódios vistos de uma cópia de segurança (formato 1.0). Feito com o lock do
+     * Store, porque a importação corre em segundo plano. Gravar depois com save().
+     */
+    public synchronized void addWatchedFromBackup(Show s, JSONArray ids) throws Exception {
+        if (ids != null) for (int j = 0; j < ids.length(); j++) s.watched.add(ids.getLong(j));
+        touch(s);
     }
 
     /** Atualiza dados da série (API). Devolve episódios emitidos desde a última verificação. */

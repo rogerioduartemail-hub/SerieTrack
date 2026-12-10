@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
     int currentTab = 0;
     private final List<Screen> stack = new ArrayList<Screen>();
     private boolean syncing;
+    private boolean resumeWhenLoaded;
 
     // ======================================================================
     // ciclo de vida
@@ -95,10 +96,45 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        store = Store.get(this);
         images = ImageLoader.get(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(SURFACE);
+        if (Store.isLoaded()) {
+            start(Store.get(this));
+            return;
+        }
+        // primeira abertura do processo: ler os dados do disco em segundo plano,
+        // para a interface não ficar bloqueada durante a leitura
+        showLoading();
+        bg.execute(new Runnable() {
+            @Override public void run() {
+                final Store s = Store.get(MainActivity.this);
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (!isFinishing() && !isDestroyed()) start(s);
+                    }
+                });
+            }
+        });
+    }
+
+    /** Ecrã provisório enquanto os dados são lidos (o indicador só aparece se a leitura demorar). */
+    private void showLoading() {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(BG);
+        final ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        pb.setVisibility(View.INVISIBLE);
+        f.addView(pb, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        setContentView(f);
+        ui.postDelayed(new Runnable() {
+            @Override public void run() { pb.setVisibility(View.VISIBLE); }
+        }, 300);
+    }
+
+    /** Constrói a interface depois de os dados estarem em memória. */
+    private void start(Store s) {
+        store = s;
         SyncManager.onSynced = new Runnable() {
             @Override public void run() { refreshVisible(); }
         };
@@ -116,18 +152,36 @@ public class MainActivity extends Activity {
         }
         handleIntent(getIntent());
         syncAll(false);
+        if (resumeWhenLoaded) { // onResume() chegou antes de os dados estarem prontos
+            resumeWhenLoaded = false;
+            resumeLoaded();
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleIntent(intent);
+        if (store != null) handleIntent(intent); // se ainda está a carregar, start() trata da intenção
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (store != null) store.flushAsync(); // gravar já o que estiver pendente, em segundo plano
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (store == null) { // ainda a carregar: start() conclui este passo
+            resumeWhenLoaded = true;
+            return;
+        }
+        resumeLoaded();
+    }
+
+    private void resumeLoaded() {
         refreshVisible();
         if (SyncManager.connected(this) && System.currentTimeMillis() - SyncManager.lastSync(this) > 60000) {
             bg.execute(new Runnable() {
@@ -188,10 +242,11 @@ public class MainActivity extends Activity {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Exception ignored) {
         }
-        SyncManager.connect(this, uri);
         toast(req == REQ_OPEN ? "A importar dados do Google Drive…" : "A guardar dados no Google Drive…");
         bg.execute(new Runnable() {
             @Override public void run() {
+                // connect() consulta o nome do ficheiro à app do Google Drive: fora da thread principal
+                SyncManager.connect(MainActivity.this, uri);
                 final String err = SyncManager.syncNow(MainActivity.this);
                 ui.post(new Runnable() {
                     @Override public void run() {
@@ -1976,9 +2031,7 @@ public class MainActivity extends Activity {
                                 s = store.getShow(id);
                                 Thread.sleep(250);
                             }
-                            JSONArray wl = o.optJSONArray("watched");
-                            if (wl != null) for (int j = 0; j < wl.length(); j++) s.watched.add(wl.getLong(j));
-                            s.modifiedAt = System.currentTimeMillis();
+                            store.addWatchedFromBackup(s, o.optJSONArray("watched"));
                             ok++;
                         }
                         store.save();

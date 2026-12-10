@@ -2,7 +2,7 @@
 
 Aplicação Android pessoal para acompanhar séries e filmes (estilo TV Time / JustWatch), com tema escuro.
 
-- **Versão:** 2.0.1 (versionCode 3)
+- **Versão:** 2.0.2 (versionCode 4)
 - **Pacote:** `pt.rogerio.serietrack`
 - **Android mínimo:** 7.0 (API 24) · **Alvo:** Android 14 (API 34)
 - **Linguagem:** Java, sem bibliotecas externas
@@ -92,5 +92,6 @@ Este repositório público começou a 30/11/2026 com um histórico novo. O hist�
 | 1.0 | 18/10/2026 | Séries favoritas, episódios vistos, calendário, notificações, modo escuro. |
 | 2.0 | 18/10/2026 | Página inicial nova, filmes, listas, temporadas vistas em bloco, sincronização Google Drive, boas-vindas. |
 | 2.0.1 | 18/10/2026 | Correção do fecho inesperado no detalhe da série (conflito de etiquetas no carregador de imagens). |
+| 2.0.2 | 10/12/2026 | Fluidez: os dados passam a ser gravados e lidos em segundo plano (uma só gravação para alterações seguidas), sem bloquear a interface; ligação ao Google Drive fora da thread principal. |
 
 Documentação do projeto: página «SérieTrack — App Android de séries e filmes» no Notion.
