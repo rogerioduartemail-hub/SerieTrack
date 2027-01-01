@@ -47,7 +47,7 @@ O APK de release é assinado sempre com a mesma chave, para que as atualizaçõe
 
 2. **Compilação local:** copiar `keystore.properties.example` para `keystore.properties`, preencher e executar `./gradlew assembleRelease`. O APK fica em `app/build/outputs/apk/release/app-release.apk`.
 
-3. **GitHub Actions:** em *Settings > Secrets and variables > Actions*, criar os secrets:
+3. **GitHub Actions:** em *Settings > Environments*, criar o Environment `release`, limitado ao ramo `main` e às etiquetas `v*`, e criar nele (não ao nível do repositório) os secrets:
 
    | Secret | Conteúdo |
    |---|---|
@@ -64,11 +64,11 @@ O APK de release é assinado sempre com a mesma chave, para que as atualizaçõe
 
 ## Compilação automática (GitHub Actions)
 
-O workflow `.github/workflows/build-apk.yml` compila o APK a cada *push*, *pull request* ou execução manual (*Actions > Compilar APK > Run workflow*).
+O workflow `.github/workflows/build-apk.yml` compila o APK a cada *push*, *pull request* ou execução manual (*Actions > Compilar APK > Run workflow*), em três *jobs*: `build` (sem segredos), `sign` (só em `main` e etiquetas `v*`) e `publish` (só em etiquetas `v*`).
 
 - **Download:** abrir a execução em *Actions* e descarregar o artefacto `SerieTrack-<versão>-<n.º>` (disponível 30 dias).
-- **Com os secrets configurados:** gera `SerieTrack-<versão>.apk`, assinado com a chave de release.
-- **Sem secrets:** gera `SerieTrack-<versão>-debug.apk` (instalável, mas com chave temporária, pelo que não atualiza uma instalação de release).
+- **Em `main` e etiquetas `v*`:** gera `SerieTrack-<versão>.apk`, assinado com a chave de release. Se faltar algum secret, a execução falha. (O artefacto `unsigned-<n.º>` é intermédio e não se instala.)
+- **Nos restantes ramos e em *pull requests*:** gera `SerieTrack-<versão>-debug.apk` (instalável, mas com chave temporária, pelo que não atualiza uma instalação de release).
 - **Tags `v*`** (ex.: `v2.0.1`): o APK assinado é também publicado em *Releases*.
 
 ## Regras de trabalho
